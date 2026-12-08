@@ -173,6 +173,23 @@ SENSORS: tuple[FelicitySensorDescription, ...] = (
         key="load_percent", name="Load", native_unit_of_measurement=PERCENTAGE,
         state_class=MEAS, value_fn=lambda d: d.get("lPerc"),
     ),
+    # Battery (seen on Type 84 / SubType 1052; unknown if the fields are missing)
+    #   Batsoc2[0][0] = SOC % * 100, Batsoc2[0][1] = SOH % * 10, Batt2[0][0] = voltage in mV
+    FelicitySensorDescription(
+        key="battery_soc", name="Battery SOC", device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE, state_class=MEAS, suggested_display_precision=0,
+        value_fn=_scaled("Batsoc2", 0, 0, 0.01),
+    ),
+    FelicitySensorDescription(
+        key="battery_soh", name="Battery SOH", native_unit_of_measurement=PERCENTAGE,
+        state_class=MEAS, suggested_display_precision=0, entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_scaled("Batsoc2", 0, 1, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="battery_voltage", name="Battery voltage", device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=V, state_class=MEAS, suggested_display_precision=1,
+        value_fn=_scaled("Batt2", 0, 0, 0.001),
+    ),
     # Device
     FelicitySensorDescription(
         key="temperature_inverter", name="Inverter temperature",

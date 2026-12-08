@@ -25,6 +25,7 @@ Give the stick a fixed DHCP lease.
 | Grid voltage L1-L3, current L1-L3, frequency, power | `ACin` | grid side |
 | Output current L1-L3, power, apparent power | `ACout` | load side, voltage/frequency disabled by default |
 | Load | `lPerc` | % of rating |
+| Battery SOC / SOH / voltage | `Batsoc2[0][0]`/100, `Batsoc2[0][1]`/10, `Batt2[0][0]`/1000 | %, %, V. Seen on Type 84 / SubType 1052, `unknown` if the unit does not report these fields. SOH is diagnostic. Battery current and power are not mapped yet (charge/discharge sign unconfirmed) |
 | Inverter temperature, Temperature 2 | `Temp[0][0]`/10, `Temp[0][3]`/10 | |
 | Work mode / warning / fault code | `workM`, `warn`, `fault` | diagnostic, raw codes |
 | Active warnings | `warn` bits | text, e.g. `Phase sequence error` |
