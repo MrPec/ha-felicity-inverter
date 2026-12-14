@@ -40,3 +40,31 @@ class FelicityEntity(CoordinatorEntity[FelicityCoordinator]):
             connections=set(),
             hw_version=f"WiFi {info.get('wifiSN') or coordinator.data.get('wifiSN')}",
         )
+
+
+class FelicityBatteryEntity(CoordinatorEntity[FelicityCoordinator]):
+    """Entity of one battery pack, shown as its own device."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: FelicityCoordinator, serial: str, key: str) -> None:
+        super().__init__(coordinator)
+        self._serial = serial
+        pack = coordinator.batteries[serial]
+        self._attr_unique_id = f"{serial}_{key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, serial)},
+            manufacturer="Felicity Solar",
+            name=f"Felicity Battery {pack.get('ModAddr', serial)}",
+            model=f"Type {pack.get('Type')}",
+            serial_number=serial,
+        )
+
+    @property
+    def pack(self) -> dict[str, Any]:
+        """Latest answer of this pack, empty while the stick does not report it."""
+        return self.coordinator.batteries.get(self._serial, {})
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._serial in self.coordinator.batteries

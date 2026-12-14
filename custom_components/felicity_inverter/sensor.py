@@ -9,6 +9,19 @@ Field mapping (Type 81, 3-phase hybrid, observed on firmware CommVer 1):
   busVp / busVn   DC bus +/- in V*10
   lPerc  load in percent of rating
   workM  operating mode code, warn / fault bit fields
+  Batt   [[mV], [A*10], [W, ?]]   battery side, negative while discharging
+  Batsoc [[%*100, ?, ?]]
+  BatTem battery temperature in degC
+
+Battery pack answer (Type 112, one object per pack, observed on a FLA48100
+behind a Type 80 inverter; scaling matches xpoh697/FelicityESS):
+
+  BattList   [[mV, -], [A*10, -]]
+  BatsocList [[SOC %*100, SOH %*10, capacity mAh]]
+  BMaxMin    [[max cell mV, min cell mV], [cell number max, cell number min]]
+  Templist   [[degC*10, degC*10], ...]
+  BLVolCu    [[charge V*10, discharge V*10], [charge A*10, discharge A*10]]
+  Bstate / BBfault / BBwarn   raw state, fault and warning codes
 """
 
 from __future__ import annotations
@@ -34,12 +47,12 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import warning_names
 from .coordinator import FelicityConfigEntry, FelicityCoordinator
-from .entity import FelicityEntity, path
+from .entity import FelicityBatteryEntity, FelicityEntity, path
 
 
 def _scaled(key: str, row: int, col: int, factor: float) -> Callable[[dict[str, Any]], Any]:
@@ -71,6 +84,9 @@ V, A, HZ, W, VA = (
     UnitOfApparentPower.VOLT_AMPERE,
 )
 MEAS = SensorStateClass.MEASUREMENT
+CELSIUS = UnitOfTemperature.CELSIUS
+AMPERE_HOUR = "Ah"
+DIAGNOSTIC = EntityCategory.DIAGNOSTIC
 
 
 def _voltage(key: str, name: str, row: int, col: int, enabled: bool = True) -> FelicitySensorDescription:
@@ -221,6 +237,119 @@ SENSORS: tuple[FelicitySensorDescription, ...] = (
     ),
 )
 
+# Battery as measured by the inverter itself.
+BATTERY_SENSORS: tuple[FelicitySensorDescription, ...] = (
+    FelicitySensorDescription(
+        key="battery_voltage", name="Battery voltage", device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=V, state_class=MEAS, suggested_display_precision=2,
+        value_fn=_scaled("Batt", 0, 0, 0.001),
+    ),
+    FelicitySensorDescription(
+        key="battery_current", name="Battery current", device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=A, state_class=MEAS, suggested_display_precision=1,
+        value_fn=_scaled("Batt", 1, 0, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="battery_power", name="Battery power", device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=W, state_class=MEAS, value_fn=_scaled("Batt", 2, 0, 1),
+    ),
+    FelicitySensorDescription(
+        key="battery_soc", name="Battery", device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE, state_class=MEAS, suggested_display_precision=0,
+        value_fn=_scaled("Batsoc", 0, 0, 0.01),
+    ),
+    FelicitySensorDescription(
+        key="battery_temperature", name="Battery temperature",
+        device_class=SensorDeviceClass.TEMPERATURE, native_unit_of_measurement=CELSIUS,
+        state_class=MEAS, value_fn=lambda d: d.get("BatTem"),
+    ),
+)
+
+# One set per battery pack answer.
+PACK_SENSORS: tuple[FelicitySensorDescription, ...] = (
+    FelicitySensorDescription(
+        key="voltage", name="Voltage", device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=V, state_class=MEAS, suggested_display_precision=2,
+        value_fn=_scaled("BattList", 0, 0, 0.001),
+    ),
+    FelicitySensorDescription(
+        key="current", name="Current", device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=A, state_class=MEAS, suggested_display_precision=1,
+        value_fn=_scaled("BattList", 1, 0, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="soc", name="State of charge", device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE, state_class=MEAS, suggested_display_precision=0,
+        value_fn=_scaled("BatsocList", 0, 0, 0.01),
+    ),
+    FelicitySensorDescription(
+        key="soh", name="State of health", native_unit_of_measurement=PERCENTAGE,
+        state_class=MEAS, suggested_display_precision=0, entity_category=DIAGNOSTIC,
+        value_fn=_scaled("BatsocList", 0, 1, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="capacity", name="Capacity", native_unit_of_measurement=AMPERE_HOUR,
+        suggested_display_precision=0, entity_category=DIAGNOSTIC,
+        value_fn=_scaled("BatsocList", 0, 2, 0.001),
+    ),
+    FelicitySensorDescription(
+        key="max_cell_voltage", name="Max cell voltage", device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=V, state_class=MEAS, suggested_display_precision=3,
+        value_fn=_scaled("BMaxMin", 0, 0, 0.001),
+    ),
+    FelicitySensorDescription(
+        key="min_cell_voltage", name="Min cell voltage", device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=V, state_class=MEAS, suggested_display_precision=3,
+        value_fn=_scaled("BMaxMin", 0, 1, 0.001),
+    ),
+    FelicitySensorDescription(
+        key="temperature", name="Temperature", device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=CELSIUS, state_class=MEAS, suggested_display_precision=1,
+        value_fn=_scaled("Templist", 0, 0, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="temperature_2", name="Temperature 2", device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=CELSIUS, state_class=MEAS, suggested_display_precision=1,
+        entity_category=DIAGNOSTIC, value_fn=_scaled("Templist", 0, 1, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="charge_voltage_limit", name="Charge voltage limit",
+        device_class=SensorDeviceClass.VOLTAGE, native_unit_of_measurement=V,
+        suggested_display_precision=1, entity_category=DIAGNOSTIC,
+        value_fn=_scaled("BLVolCu", 0, 0, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="discharge_voltage_limit", name="Discharge voltage limit",
+        device_class=SensorDeviceClass.VOLTAGE, native_unit_of_measurement=V,
+        suggested_display_precision=1, entity_category=DIAGNOSTIC,
+        value_fn=_scaled("BLVolCu", 0, 1, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="charge_current_limit", name="Charge current limit",
+        device_class=SensorDeviceClass.CURRENT, native_unit_of_measurement=A,
+        suggested_display_precision=1, entity_category=DIAGNOSTIC,
+        value_fn=_scaled("BLVolCu", 1, 0, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="discharge_current_limit", name="Discharge current limit",
+        device_class=SensorDeviceClass.CURRENT, native_unit_of_measurement=A,
+        suggested_display_precision=1, entity_category=DIAGNOSTIC,
+        value_fn=_scaled("BLVolCu", 1, 1, 0.1),
+    ),
+    FelicitySensorDescription(
+        key="state_code", name="State code", entity_category=DIAGNOSTIC,
+        value_fn=lambda d: d.get("Bstate"),
+    ),
+    FelicitySensorDescription(
+        key="fault_code", name="Fault code", entity_category=DIAGNOSTIC,
+        value_fn=lambda d: d.get("BBfault"),
+    ),
+    FelicitySensorDescription(
+        key="warning_code", name="Warning code", entity_category=DIAGNOSTIC,
+        value_fn=lambda d: d.get("BBwarn"),
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -228,7 +357,25 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(FelicitySensor(coordinator, d) for d in SENSORS)
+    has_battery = "Batt" in coordinator.data
+    inverter_sensors = (*SENSORS, *BATTERY_SENSORS) if has_battery else SENSORS
+    async_add_entities(FelicitySensor(coordinator, d) for d in inverter_sensors)
+
+    known_packs: set[str] = set()
+
+    @callback
+    def add_new_packs() -> None:
+        new_packs = sorted(coordinator.batteries.keys() - known_packs)
+        known_packs.update(new_packs)
+        async_add_entities(
+            FelicityBatterySensor(coordinator, serial, d)
+            for serial in new_packs
+            for d in PACK_SENSORS
+        )
+
+    # A pack can miss the first answer or be connected later.
+    add_new_packs()
+    entry.async_on_unload(coordinator.async_add_listener(add_new_packs))
 
 
 class FelicitySensor(FelicityEntity, SensorEntity):
@@ -242,3 +389,17 @@ class FelicitySensor(FelicityEntity, SensorEntity):
     def native_value(self) -> Any:
         source = self.coordinator.stick_info if self.entity_description.stick else self.coordinator.data
         return self.entity_description.value_fn(source or {})
+
+
+class FelicityBatterySensor(FelicityBatteryEntity, SensorEntity):
+    entity_description: FelicitySensorDescription
+
+    def __init__(
+        self, coordinator: FelicityCoordinator, serial: str, description: FelicitySensorDescription
+    ) -> None:
+        super().__init__(coordinator, serial, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.value_fn(self.pack)
