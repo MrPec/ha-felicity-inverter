@@ -16,6 +16,10 @@ ACK = b"."
 
 CONNECT_TIMEOUT = 5.0
 READ_TIMEOUT = 8.0
+# The stick sends one object per device a few milliseconds apart and never
+# closes the socket, so a quiet line is the only end marker.
+TRAILING_OBJECT_TIMEOUT = 0.5
+MAX_ANSWER_BYTES = 65536
 
 # Bit n of the `warn` field corresponds to warning code n of the T-REX
 # warning table. Verified for bit 25 (phase sequence error) on a

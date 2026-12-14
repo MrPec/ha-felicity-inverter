@@ -37,7 +37,7 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             client = FelicityClient(user_input[CONF_HOST], user_input[CONF_PORT])
             try:
-                data = await client.async_get_realtime()
+                data = (await client.async_get_realtime()).inverter
             except FelicityConnectionError:
                 errors["base"] = "cannot_connect"
             except FelicityError:
