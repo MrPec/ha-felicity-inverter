@@ -2,13 +2,13 @@
 
 Reads a **Felicity Solar hybrid inverter** directly from its USB WiFi stick over the local network. No cloud, no extra hardware, no Node-RED.
 
-Tested with a 3-phase inverter that reports `Type 81 / SubType 12818` through a stick with hostname `FLS_BL602-xxxxxx`.
+Tested with a 3-phase inverter that reports `Type 81 / SubType 12818` through a stick with hostname `FLS_BL602-xxxxxx`, and with a single-phase IVEM6048 (`Type 80 / SubType 13322`) with one FLA48100 battery on RS485.
 
 ## How it works
 
-The stick listens on TCP port `53970`. The integration sends the ASCII command `wifilocalMonitor:get dev real infor`, reads one JSON object back and acknowledges with `.`. Every poll uses a fresh connection, default interval 15 s.
+The stick listens on TCP port `53970`. The integration sends the ASCII command `wifilocalMonitor:get dev real infor`, reads the answer and acknowledges with `.`. The answer is one JSON object for the inverter, followed by one object per battery pack (`Type 112`) that the inverter reaches over RS485; the objects come back to back and the stick keeps the socket open, so the integration reads until the line is quiet for half a second. Every poll uses a fresh connection, default interval 15 s.
 
-The transport is the same one used by [xpoh697/FelicityESS](https://github.com/xpoh697/FelicityESS) for Felicity batteries. That integration only maps battery packs (`Type 112`); this one maps the inverter fields.
+The transport is the same one used by [xpoh697/FelicityESS](https://github.com/xpoh697/FelicityESS) for Felicity batteries. That integration maps battery packs (`Type 112`) connected to their own stick; this one maps the inverter fields and the packs the inverter reports.
 
 ## Installation
 
@@ -30,6 +30,27 @@ Give the stick a fixed DHCP lease.
 | Active warnings | `warn` bits | text, e.g. `Phase sequence error` |
 | Fault / Warning | `fault != 0` / any `warn` bit | binary, problem; attributes list the bits |
 | Phase sequence error | `warn` bit 25 | binary, problem |
+| Battery voltage / current / power | `Batt[0][0]`/1000, `Batt[1][0]`/10, `Batt[2][0]` | as measured by the inverter, negative while discharging; only when the answer has `Batt` |
+| Battery, Battery temperature | `Batsoc[0][0]`/100, `BatTem` | % and °C |
+
+### Battery packs
+
+Every pack object becomes its own device, `Felicity Battery <ModAddr>`, identified by the pack serial.
+
+| Entity | Source field | Notes |
+|---|---|---|
+| Voltage, Current | `BattList[0][0]`/1000, `BattList[1][0]`/10 | negative current while discharging |
+| State of charge, State of health | `BatsocList[0][0]`/100, `BatsocList[0][1]`/10 | % |
+| Capacity | `BatsocList[0][2]`/1000 | Ah |
+| Max / Min cell voltage | `BMaxMin[0][0]`/1000, `BMaxMin[0][1]`/1000 | V |
+| Temperature, Temperature 2 | `Templist[0][0]`/10, `Templist[0][1]`/10 | |
+| Charge / Discharge voltage limit | `BLVolCu[0][0]`/10, `BLVolCu[0][1]`/10 | diagnostic |
+| Charge / Discharge current limit | `BLVolCu[1][0]`/10, `BLVolCu[1][1]`/10 | diagnostic |
+| State / Fault / Warning code | `Bstate`, `BBfault`, `BBwarn` | diagnostic, raw codes |
+
+The scaling matches FelicityESS and was checked on a FLA48100: 16 cells at 3.24 V against 51.84 V pack voltage, 100 Ah capacity, limits 57.6 V / 48.0 V / 100 A. On that unit the pack reports `BatcelList` and `BtemList` as zeros, so single cells are not mapped.
+
+A pack that starts answering later gets its device on the next poll. The device of a pack that no longer answers can be deleted from its device page.
 
 ### Warning bits
 
@@ -41,6 +62,10 @@ Names for 7 (low battery) and 9 (overload) come from the warning table of the ma
 There are no energy counters in the realtime answer. For the Energy dashboard create an **Integral** helper (Riemann sum, left method, kWh) on *PV power*.
 
 The mapping is derived from observed values and the field layout; codes for `workM`, `warn` and `fault` are not decoded yet. The diagnostics download contains the raw snapshot with serial numbers redacted. Please open an issue with one if your model reports different values.
+
+## Development
+
+`pip install -r requirements_test.txt`, then `pytest`. The tests replay a recorded answer through a fake stick on localhost.
 
 ## License
 

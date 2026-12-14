@@ -39,6 +39,7 @@ class FelicityCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.client = client
         self.stick_info: dict[str, Any] = {}
+        self.batteries: dict[str, dict[str, Any]] = {}
 
     async def _async_setup(self) -> None:
         try:
@@ -48,6 +49,9 @@ class FelicityCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.client.async_get_realtime()
+            snapshot = await self.client.async_get_realtime()
         except FelicityError as err:
             raise UpdateFailed(str(err)) from err
+
+        self.batteries = snapshot.batteries
+        return snapshot.inverter
