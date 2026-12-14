@@ -63,6 +63,10 @@ There are no energy counters in the realtime answer. For the Energy dashboard cr
 
 The mapping is derived from observed values and the field layout; codes for `workM`, `warn` and `fault` are not decoded yet. The diagnostics download contains the raw snapshot with serial numbers redacted. Please open an issue with one if your model reports different values.
 
+## Development
+
+`pip install -r requirements_test.txt`, then `pytest`. The tests replay a recorded answer through a fake stick on localhost.
+
 ## License
 
 MIT
